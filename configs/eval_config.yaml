@@ -1,0 +1,20 @@
+dataset_path: "data/processed"
+domain: "legal"
+max_samples: 200
+max_new_tokens: 256
+temperature: 0.1
+batch_size: 8
+run_bertscore: true
+
+models:
+  base:
+    path: "mistralai/Mistral-7B-v0.1"
+    label: "Base Mistral-7B"
+  finetuned:
+    path: "artifacts/merged"
+    label: "Fine-Tuned (LoRA merged)"
+  quantized:
+    path: "artifacts/quantized_awq"
+    label: "Quantized (AWQ 4-bit)"
+
+output_dir: "evaluation/results"

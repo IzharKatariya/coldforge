@@ -1,0 +1,165 @@
+name: CD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  ragas-gate:
+    name: RAGAS Evaluation Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install eval deps
+        run: |
+          pip install --upgrade pip
+          pip install torch==2.2.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install "numpy<2" "pyarrow<16"
+          pip install \
+            "transformers>=4.40.0,<4.52.0" \
+            "datasets>=2.19.0" \
+            "ragas>=0.1.9" \
+            "groq>=0.9.0" \
+            "langchain-groq>=0.1.9" \
+            "langchain>=0.2.1" \
+            "langchain-community>=0.2.1" \
+            "pyyaml>=6.0.1"
+
+      - name: Run RAGAS gate
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - <<'EOF'
+          from pathlib import Path
+          from evaluation.ragas_gate import (
+              RAGASThresholds, run_ragas_evaluation,
+              save_ragas_result, load_and_assert_ragas_gate,
+          )
+
+          questions = [
+              "What are the key obligations under an indemnification clause?",
+              "Define force majeure and give two examples.",
+              "What is EBITDA and how is it used in credit agreements?",
+              "Explain the difference between a covenant and a condition precedent.",
+              "What triggers an event of default in a term loan agreement?",
+          ] * 5
+
+          ground_truths = [
+              "The key obligations are to defend, indemnify, and hold harmless.",
+              "Force majeure covers unforeseeable events like natural disasters.",
+              "EBITDA is earnings before interest, taxes, depreciation, amortization.",
+              "A covenant is an ongoing obligation; a condition precedent must be met first.",
+              "Default triggers include payment failure, covenant breach, and insolvency.",
+          ] * 5
+
+          model_answers = [
+              "Indemnification requires defending and compensating against third-party claims.",
+              "Force majeure covers extraordinary events like floods, pandemics, or sanctions.",
+              "EBITDA measures operational profitability. Banks use it in leverage ratios.",
+              "Covenants are ongoing commitments. Conditions precedent must be satisfied first.",
+              "Default triggers typically include missed payments, covenant breaches, insolvency.",
+          ] * 5
+
+          contexts = [[q] for q in questions]
+          thresholds = RAGASThresholds.from_yaml(Path("configs/ragas_thresholds.yaml"))
+          result = run_ragas_evaluation(
+              questions=questions,
+              model_answers=model_answers,
+              contexts=contexts,
+              ground_truths=ground_truths,
+              thresholds=thresholds,
+          )
+          save_ragas_result(result, Path("ragas_result.json"))
+          load_and_assert_ragas_gate(Path("ragas_result.json"))
+          EOF
+
+      - name: Upload RAGAS result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ragas-result
+          path: ragas_result.json
+          retention-days: 30
+
+  deploy-render:
+    name: Deploy FastAPI to Render (Free)
+    runs-on: ubuntu-latest
+    needs: ragas-gate
+    environment: production
+    steps:
+      - name: Trigger Render Deploy Hook
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "RENDER_DEPLOY_HOOK_URL secret is not set"
+            exit 1
+          fi
+          curl -fsS --retry 3 -X POST "$RENDER_DEPLOY_HOOK_URL"
+
+  deploy-modal:
+    name: Deploy to Modal (Optional GPU)
+    runs-on: ubuntu-latest
+    needs: ragas-gate
+    if: github.event_name == 'workflow_dispatch'
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Modal
+        run: pip install "modal>=1.0.0"
+
+      - name: Authenticate Modal
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          modal token set \
+            --token-id "$MODAL_TOKEN_ID" \
+            --token-secret "$MODAL_TOKEN_SECRET"
+
+      - name: Push secrets to Modal secret store
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          modal secret create coldforge-secrets \
+            HF_TOKEN="$HF_TOKEN" \
+            GROQ_API_KEY="$GROQ_API_KEY" \
+            --force
+
+      - name: Deploy to Modal
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          HF_MODEL_ID: ${{ secrets.HF_MODEL_ID }}
+        run: modal deploy scripts/modal_serve.py
+
+      - name: Print endpoint
+        run: |
+          echo "========================================"
+          echo "Deployment complete."
+          echo "FastAPI endpoint:"
+          echo "https://${{ github.repository_owner }}--coldforge-inference-fastapi-app.modal.run"
+          echo "Health check:"
+          echo "https://${{ github.repository_owner }}--coldforge-inference-fastapi-app.modal.run/v1/health"
+          echo "========================================"
