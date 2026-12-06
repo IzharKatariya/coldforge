@@ -1,0 +1,8 @@
+ragas_thresholds:
+  faithfulness: 0.75
+  answer_relevancy: 0.70
+  answer_correctness: 0.65
+  context_precision: 0.70
+
+groq:
+  model: "openai/gpt-oss-120b"

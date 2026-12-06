@@ -1,0 +1,50 @@
+﻿model_name: "mistralai/Mistral-7B-v0.1"
+dataset_path: "data/processed"
+hub_model_id: "IzharKatariya/coldforge-mistral7b-cuad-lora"
+seed: 42
+
+lora:
+  r: 32
+  lora_alpha: 16
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+  lora_dropout: 0.05
+  bias: none
+  task_type: CAUSAL_LM
+
+bnb:
+  load_in_4bit: true
+  bnb_4bit_quant_type: nf4
+  bnb_4bit_compute_dtype: float16
+  bnb_4bit_use_double_quant: true
+
+training:
+  output_dir: checkpoints
+  num_train_epochs: 2
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 2
+  gradient_accumulation_steps: 8
+  gradient_checkpointing: true
+  learning_rate: 0.0001
+  weight_decay: 0.001
+  lr_scheduler_type: cosine
+  warmup_ratio: 0.05
+  max_grad_norm: 0.3
+  fp16: true
+  bf16: false
+  logging_steps: 10
+  eval_steps: 50
+  save_steps: 100
+  save_total_limit: 2
+  load_best_model_at_end: true
+  metric_for_best_model: eval_loss
+  greater_is_better: false
+  report_to: wandb
+  run_name: coldforge-mistral7b-cuad-t4
+  max_seq_length: 1024
+  packing: false
+  dataloader_num_workers: 2

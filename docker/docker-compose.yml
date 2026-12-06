@@ -1,0 +1,83 @@
+version: "3.9"
+
+services:
+  inference:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: inference
+    image: coldforge:inference
+    container_name: coldforge_inference
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      - MODEL_PATH=/models/quantized_awq
+      - QUANTIZATION=awq
+      - GPU_MEMORY_UTIL=0.90
+      - MAX_BATCH_SIZE=32
+      - MAX_WAIT_MS=20
+      - HF_TOKEN=${HF_TOKEN}
+    volumes:
+      - ./artifacts:/models:ro
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+  training:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: training
+    image: coldforge:training
+    container_name: coldforge_training
+    profiles: ["training"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      - WANDB_API_KEY=${WANDB_API_KEY}
+      - HF_TOKEN=${HF_TOKEN}
+    volumes:
+      - ./data:/app/data
+      - ./checkpoints:/app/checkpoints
+      - ./configs:/app/configs
+    command:
+      ["python", "scripts/run_pipeline.py", "--config", "configs/training_config.yaml"]
+
+  test:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: training
+    image: coldforge:test
+    container_name: coldforge_test
+    profiles: ["test"]
+    environment:
+      - CI=true
+      - TESTING=true
+    volumes:
+      - ./tests:/app/tests
+      - ./evaluation:/app/evaluation
+      - ./serving:/app/serving
+      - ./inference:/app/inference
+      - ./utils:/app/utils
+      - ./configs:/app/configs
+    command:
+      ["pytest", "tests/", "--cov=serving", "--cov=inference",
+       "--cov=evaluation", "--cov=data", "--cov-report=xml:coverage.xml",
+       "-v", "--tb=short"]

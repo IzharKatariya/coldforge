@@ -1,0 +1,20 @@
+model_path: "artifacts/quantized_awq"
+quantization: "awq"
+tensor_parallel_size: 1
+gpu_memory_utilization: 0.90
+max_model_len: 4096
+max_num_seqs: 256
+dtype: "bfloat16"
+enforce_eager: false
+
+batching:
+  max_batch_size: 32
+  max_wait_ms: 20.0
+  max_queue_size: 1000
+
+generation_defaults:
+  max_new_tokens: 512
+  temperature: 0.1
+  top_p: 0.9
+  top_k: 50
+  repetition_penalty: 1.1

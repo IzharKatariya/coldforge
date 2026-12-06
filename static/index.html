@@ -1,0 +1,201 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>COLDFORGE — Inference Console</title>
+  <style>
+    :root {
+      --bg: #0f1724;
+      --surface: #1b2a41;
+      --surface-2: #223552;
+      --accent: #2e86ab;
+      --accent-hover: #3b9dc6;
+      --text: #e6edf3;
+      --muted: #8b9bb4;
+      --border: #2c405e;
+      --ok: #2ecc71;
+      --err: #e74c3c;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 2rem 1.25rem;
+    }
+    .container { max-width: 960px; margin: 0 auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    h1 { font-size: 1.4rem; letter-spacing: 0.08em; }
+    .subtitle { color: var(--muted); font-size: 0.85rem; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.3rem 0.7rem;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 0.8rem;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--ok); }
+    .dot.err { background: var(--err); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.75rem; margin-bottom: 1.5rem; }
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.85rem 1rem;
+    }
+    .stat-label { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    .stat-val { font-size: 1.25rem; font-weight: 600; margin-top: 0.25rem; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem;
+      margin-bottom: 1.25rem;
+    }
+    label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 0.4rem; }
+    textarea, input {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.7rem;
+      font-family: inherit;
+      font-size: 0.92rem;
+    }
+    textarea { min-height: 110px; resize: vertical; }
+    .controls { display: grid; grid-template-columns: 1fr 1fr auto; gap: 0.75rem; margin-top: 0.9rem; align-items: end; }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 0.72rem 1.4rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: var(--accent-hover); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .output {
+      margin-top: 1rem;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 1rem;
+      white-space: pre-wrap;
+      font-size: 0.9rem;
+      min-height: 80px;
+    }
+    .meta { margin-top: 0.6rem; font-size: 0.8rem; color: var(--muted); display: flex; gap: 1.25rem; flex-wrap: wrap; }
+    a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>COLDFORGE</h1>
+        <div class="subtitle">Legal &amp; Financial LLM Inference Console · <a href="/docs" target="_blank">API Docs</a></div>
+      </div>
+      <div class="badge"><span id="status-dot" class="dot"></span><span id="status-text">Checking...</span></div>
+    </header>
+
+    <div class="grid">
+      <div class="stat"><div class="stat-label">Requests</div><div id="m-req" class="stat-val">—</div></div>
+      <div class="stat"><div class="stat-label">P50 Latency</div><div id="m-p50" class="stat-val">—</div></div>
+      <div class="stat"><div class="stat-label">P95 Latency</div><div id="m-p95" class="stat-val">—</div></div>
+      <div class="stat"><div class="stat-label">Throughput</div><div id="m-tps" class="stat-val">—</div></div>
+    </div>
+
+    <div class="card">
+      <label for="prompt">Prompt</label>
+      <textarea id="prompt">What are the key obligations under an indemnification clause?</textarea>
+      <div class="controls">
+        <div>
+          <label for="max-tokens">Max New Tokens</label>
+          <input id="max-tokens" type="number" value="256" min="1" max="4096" />
+        </div>
+        <div>
+          <label for="temp">Temperature</label>
+          <input id="temp" type="number" value="0.1" min="0" max="2" step="0.1" />
+        </div>
+        <button id="run-btn" onclick="runGenerate()">Generate</button>
+      </div>
+      <div id="output" class="output">Response will appear here.</div>
+      <div id="meta" class="meta"></div>
+    </div>
+  </div>
+
+  <script>
+    async function refreshStatus() {
+      try {
+        const [h, m] = await Promise.all([
+          fetch('/v1/health').then(r => r.json()),
+          fetch('/v1/metrics').then(r => r.json())
+        ]);
+        const dot = document.getElementById('status-dot');
+        const txt = document.getElementById('status-text');
+        dot.className = 'dot ' + (h.status === 'ok' ? 'ok' : 'err');
+        txt.textContent = h.model_loaded ? 'Online · Model Loaded' : 'Online · Idle';
+        document.getElementById('m-req').textContent = m.total_requests;
+        document.getElementById('m-p50').textContent = m.p50_latency_ms.toFixed(0) + ' ms';
+        document.getElementById('m-p95').textContent = m.p95_latency_ms.toFixed(0) + ' ms';
+        document.getElementById('m-tps').textContent = m.avg_throughput_tokens_per_sec.toFixed(1) + ' tok/s';
+      } catch {
+        document.getElementById('status-dot').className = 'dot err';
+        document.getElementById('status-text').textContent = 'Offline';
+      }
+    }
+
+    async function runGenerate() {
+      const btn = document.getElementById('run-btn');
+      const out = document.getElementById('output');
+      const meta = document.getElementById('meta');
+      btn.disabled = true;
+      out.textContent = 'Generating...';
+      meta.textContent = '';
+
+      try {
+        const resp = await fetch('/v1/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt: document.getElementById('prompt').value,
+            max_new_tokens: parseInt(document.getElementById('max-tokens').value, 10),
+            temperature: parseFloat(document.getElementById('temp').value)
+          })
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || JSON.stringify(data));
+        out.textContent = data.generated_text;
+        meta.innerHTML =
+          `<span>Latency: <b>${data.latency_ms.toFixed(1)} ms</b></span>` +
+          `<span>Prompt: <b>${data.prompt_tokens} tok</b></span>` +
+          `<span>Completion: <b>${data.completion_tokens} tok</b></span>` +
+          `<span>Finish: <b>${data.finish_reason}</b></span>`;
+        refreshStatus();
+      } catch (err) {
+        out.textContent = 'Error: ' + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    refreshStatus();
+    setInterval(refreshStatus, 15000);
+  </script>
+</body>
+</html>

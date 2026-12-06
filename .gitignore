@@ -1,0 +1,13 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+.ruff_cache/
+.pytest_cache/
+.coverage
+coverage.xml
+ragas_result.json
+.env
+artifacts/
+checkpoints/
+data/processed/
